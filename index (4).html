@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Web Studio | Book a Website</title>
+<style>
+:root{--bg:#000;--card:#0f0a0a;--text:#fff;--muted:#b9a4a4;--accent:#e50914;--line:#4a1518}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
+[hidden]{display:none!important}
+#intro{position:fixed;inset:0;z-index:10;display:grid;place-content:center;text-align:center;background:var(--bg);}
+.cover{position:fixed;inset:0;z-index:11;pointer-events:none}
+#intro h1{font-size:clamp(2rem,8vw,4rem);animation:rise 1s ease both}
+#intro i{display:block;height:4px;margin-top:12px;background:var(--accent);animation:grow 1.4s ease .5s both}
+@keyframes rise{from{opacity:0;transform:translateY(30px);letter-spacing:.3em}}
+@keyframes grow{from{width:0}to{width:100%}}
+@media (prefers-reduced-motion:reduce){#intro{display:none}}
+header,main{max-width:960px;margin:auto;padding:20px 16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.muted{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.box{max-width:460px;margin:0 auto 24px}
+label{display:block;margin-top:14px;font-size:.9rem}
+input,select,textarea{width:100%;padding:11px;margin-top:4px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+button{padding:11px 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+form button{width:100%;margin-top:18px}
+#gate{position:fixed;inset:0;z-index:5;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+#gate button{width:210px;padding:16px;border-radius:0;font-size:1.3rem;clip-path:polygon(14% 0,100% 0,86% 100%,0 100%);transition:filter .2s}
+#gate button:hover,#gate button:focus-visible{filter:brightness(1.3);text-decoration:underline}
+#gate.open{display:none}
+#preview{position:relative;z-index:6}
+#auth{margin-top:24px}#title{margin-top:14px}
+@media (prefers-reduced-motion:reduce){.cover{display:none}}
+.note{min-height:1.6em;margin-top:12px;color:#ff6b6b;text-align:center}
+#preview{background:#4a3a0d;color:#ffe9a6;text-align:center;padding:8px 16px;font-size:.9rem}
+li{list-style:none;border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div id="intro" aria-hidden="true"><h1>My Web Studio</h1><i></i></div>
+<div id="preview" hidden>Preview mode: nothing is saved. Add your Firebase settings to go live.</div>
+<header><strong>My Web Studio</strong><button class="ghost" id="logout" hidden>Log out</button></header>
+<div id="gate">
+  <button id="tabLogin"><span>Log in</span></button>
+  <button id="tabRegister"><span>Register</span></button>
+</div>
+<main>
+  <section class="card box" id="auth">
+    <button type="button" class="ghost" id="back">&larr; Back</button>
+    <h2 id="title">Log in</h2>
+    <form id="authForm">
+      <label>Gmail address<input id="email" type="email" required placeholder="you@gmail.com" autocomplete="email"></label>
+      <label>Password for this website<input id="password" type="password" required minlength="8" autocomplete="current-password"></label>
+      <p class="muted"><small>Do NOT use your Gmail password. This account is only for My Web Studio.</small></p>
+      <button type="button" id="authButton">Log in</button>
+      <p class="note" role="status"></p>
+    </form>
+  </section>
+
+  <section id="app" hidden>
+    <div class="card box">
+      <h3>Book a website</h3><p class="muted" id="who"></p>
+      <form id="bookForm">
+        <label>Your name<input id="name" required maxlength="80"></label>
+        <label>Preferred start date<input id="date" type="date" required></label>
+        <label>What do you need?<textarea id="details" rows="4" required maxlength="1500"></textarea></label>
+        <button type="button" id="bookButton">Send booking</button>
+        <p class="note" role="status"></p>
+      </form>
+    </div>
+    <div class="card box"><h3>Your bookings</h3><ul id="list"></ul></div>
+  </section>
+</main>
+
+<script type="module">
+// STEP: paste your Firebase settings here
+const firebaseConfig = { apiKey: "", authDomain: "", projectId: "", appId: "" };
+
+const $ = id => document.getElementById(id);
+const say = text => document.querySelectorAll(".note").forEach(n => n.textContent = text);
+
+// Buttons run on click, so they also work in previews that block form submission
+function onSend(form, button, action) {
+  const run = () => {
+    const bad = form.querySelector(":invalid");
+    if (!bad) return action();
+    bad.focus();
+    say(`${bad.labels[0].firstChild.textContent.trim()}: ${bad.validationMessage}`);
+  };
+  button.onclick = run;
+  form.onsubmit = event => event.preventDefault();
+  form.onkeydown = event => {
+    if (event.key === "Enter" && event.target.tagName === "INPUT") { event.preventDefault(); run(); }
+  };
+}
+let registering = false, api;
+
+// Pentagon opening: a red-edged pentagon grows and reveals the page
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function pentagon(r) {
+  return [0, 1, 2, 3, 4, 0].map(i => {
+    const a = (i * 72 - 90) * Math.PI / 180;
+    return `${innerWidth / 2 + r * Math.cos(a)}px ${innerHeight / 2 + r * Math.sin(a)}px`;
+  }).join(",");
+}
+function open5(black) {
+  const edge = document.createElement("div");
+  edge.className = "cover";
+  edge.style.background = "#e50914";
+  document.body.append(edge);
+  const big = Math.hypot(innerWidth, innerHeight);
+  const timing = { duration: 1200, easing: "cubic-bezier(.7,0,.3,1)", fill: "forwards" };
+  const outside = "0 0,100% 0,100% 100%,0 100%,0 0";
+  black.animate([0, big].map(r => ({ clipPath: `polygon(evenodd,${outside},${pentagon(r)})` })), timing)
+    .onfinish = () => black.remove();
+  edge.animate([0, big].map(r => ({ clipPath: `polygon(evenodd,${pentagon(r + 22)},${pentagon(r)})` })), timing)
+    .onfinish = () => edge.remove();
+}
+function clickOpening() {
+  if (calm) return;
+  const black = document.createElement("div");
+  black.className = "cover";
+  black.style.background = "#000";
+  document.body.append(black);
+  open5(black);
+}
+if (calm) $("intro").remove();
+else setTimeout(() => { $("intro").style.pointerEvents = "none"; open5($("intro")); }, 1500);
+
+function show(user) {
+  $("auth").hidden = !!user;
+  $("gate").hidden = !!user;
+  $("gate").classList.remove("open");
+  $("app").hidden = $("logout").hidden = !user;
+  $("who").textContent = user ? "Logged in as " + user.email : "";
+  $("list").replaceChildren();
+  if (user) refresh().catch(fail);
+}
+
+async function refresh() {
+  const items = await api.list();
+  $("list").replaceChildren(...(items.length ? items : [null]).map(b => {
+    const li = document.createElement("li");
+    li.textContent = b ? `Start ${b.date}: ${b.details}` : "No bookings yet.";
+    return li;
+  }));
+}
+
+function fail(error) {
+  const known = {
+    "auth/email-already-in-use": "That email already has an account. Please log in.",
+    "auth/invalid-credential": "Wrong email or password.",
+    "auth/weak-password": "Please choose a stronger password.",
+    "auth/too-many-requests": "Too many tries. Please wait a while."
+  };
+  say(known[error.code] || error.message || "Something went wrong.");
+}
+
+// Preview mode keeps everything in memory and never stores passwords
+function previewApi() {
+  let user = null; const bookings = [];
+  const enter = async email => { user = { email }; show(user); };
+  return {
+    register: enter, login: enter,
+    logout: async () => { user = null; bookings.length = 0; show(null); },
+    add: async b => { bookings.push(b); },
+    list: async () => bookings
+  };
+}
+
+async function firebaseApi() {
+  const base = "https://www.gstatic.com/firebasejs/10.12.2/";
+  const { initializeApp } = await import(base + "firebase-app.js");
+  const A = await import(base + "firebase-auth.js");
+  const F = await import(base + "firebase-firestore.js");
+  const app = initializeApp(firebaseConfig), auth = A.getAuth(app), db = F.getFirestore(app);
+  A.onAuthStateChanged(auth, show);
+  return {
+    register: (e, p) => A.createUserWithEmailAndPassword(auth, e, p),
+    login: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
+    logout: () => A.signOut(auth),
+    add: b => F.addDoc(F.collection(db, "bookings"), { ...b, uid: auth.currentUser.uid, email: auth.currentUser.email, created: F.serverTimestamp() }),
+    list: async () => (await F.getDocs(F.query(F.collection(db, "bookings"), F.where("uid", "==", auth.currentUser.uid)))).docs.map(d => d.data())
+  };
+}
+
+function setMode(register) {
+  registering = register;
+  $("title").textContent = register ? "Register" : "Log in";
+  $("authButton").textContent = register ? "Create account" : "Log in";
+  $("password").autocomplete = register ? "new-password" : "current-password";
+  say("");
+}
+const openGate = register => { setMode(register); $("gate").classList.add("open"); clickOpening(); };
+$("tabLogin").onclick = () => openGate(false);
+$("tabRegister").onclick = () => openGate(true);
+$("back").onclick = () => { $("authForm").reset(); say(""); $("gate").classList.remove("open"); };
+$("logout").onclick = () => { say(""); api.logout().catch(fail); };
+
+onSend($("authForm"), $("authButton"), async () => {
+  if (!api) return say("Still loading, please try again.");
+  const email = $("email").value.trim().toLowerCase();
+  if (!email.endsWith("@gmail.com")) return say("Please use a Gmail address.");
+  try {
+    say("");
+    await api[registering ? "register" : "login"](email, $("password").value);
+    $("authForm").reset();
+  } catch (error) { fail(error); }
+});
+
+onSend($("bookForm"), $("bookButton"), async () => {
+  const button = $("bookButton"); button.disabled = true;
+  try {
+    await api.add({ name: $("name").value, date: $("date").value, details: $("details").value });
+    $("bookForm").reset();
+    await refresh();
+    say("Booking sent!");
+  } catch (error) { fail(error); }
+  button.disabled = false;
+});
+
+const now = new Date();
+$("date").min = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+if (firebaseConfig.apiKey) firebaseApi().then(a => api = a).catch(fail);
+else { api = previewApi(); $("preview").hidden = false; }
+</script>
+</body>
+</html>
